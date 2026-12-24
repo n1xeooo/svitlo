@@ -1,0 +1,32 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches Cargo.toml
+        run: |
+          $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME, Cargo.toml $v" }
+          "VERSION=$v" >> $env:GITHUB_ENV
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - name: Publish
+        run: |
+          Copy-Item target/release/svitlo.exe Svitlo.exe
+          $p = Start-Process .\Svitlo.exe --self-test -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "self-test failed" }
+          $hash = (Get-FileHash Svitlo.exe -Algorithm SHA256).Hash.ToLower()
+          @{ version = $env:VERSION; sha256 = $hash } | ConvertTo-Json | Set-Content version.json
+          gh release create $env:GITHUB_REF_NAME Svitlo.exe version.json --title "Svitlo $env:VERSION" --generate-notes

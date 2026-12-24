@@ -1,0 +1,6 @@
+/target
+/svitlo.json
+/svitlo-cache.json
+/*.exe
+/*.exe.old
+/svitlo*.tmp
