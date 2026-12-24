@@ -51,7 +51,17 @@ fn from_system(t: &SYSTEMTIME) -> i64 {
         + t.wSecond as i64
 }
 
-/// Falls back to the computer's own time zone if Windows has no Kyiv entry.
+/// Used where Windows has no Kyiv entry: UTC+2, and UTC+3 from 01:00 UTC on the last
+/// Sunday of March to 01:00 UTC on the last Sunday of October.
+fn rule_offset(utc: i64) -> i64 {
+    let (year, ..) = civil_from_days(utc.div_euclid(DAY));
+    let last_sunday = |month| {
+        let last = days_from_civil(year, month, 31);
+        (last - (last + 4).rem_euclid(7)) * DAY + 3600 // 1970-01-01 was a Thursday
+    };
+    if (last_sunday(3)..last_sunday(10)).contains(&utc) { 3 * 3600 } else { 2 * 3600 }
+}
+
 fn kyiv() -> Option<&'static DYNAMIC_TIME_ZONE_INFORMATION> {
     static ZONE: OnceLock<Option<DYNAMIC_TIME_ZONE_INFORMATION>> = OnceLock::new();
     ZONE.get_or_init(|| {
@@ -61,7 +71,7 @@ fn kyiv() -> Option<&'static DYNAMIC_TIME_ZONE_INFORMATION> {
                 return None;
             }
             let name = String::from_utf16_lossy(&z.TimeZoneKeyName);
-            (name.trim_end_matches('\0') == "FLE Standard Time").then_some(z)
+            (name.split('\0').next() == Some("FLE Standard Time")).then_some(z)
         })
     })
     .as_ref()
@@ -69,20 +79,23 @@ fn kyiv() -> Option<&'static DYNAMIC_TIME_ZONE_INFORMATION> {
 
 pub fn to_local(utc: i64) -> i64 {
     let mut out = SYSTEMTIME::default();
-    let zone = kyiv().map(|z| z as *const _);
-    match unsafe { SystemTimeToTzSpecificLocalTimeEx(zone, &to_system(utc), &mut out) } {
-        Ok(()) => from_system(&out),
-        Err(_) => utc,
+    if let Some(z) = kyiv()
+        && unsafe { SystemTimeToTzSpecificLocalTimeEx(Some(z), &to_system(utc), &mut out) }.is_ok()
+    {
+        return from_system(&out);
     }
+    utc + rule_offset(utc)
 }
 
 pub fn to_utc(local: i64) -> i64 {
     let mut out = SYSTEMTIME::default();
-    let zone = kyiv().map(|z| z as *const _);
-    match unsafe { TzSpecificLocalTimeToSystemTimeEx(zone, &to_system(local), &mut out) } {
-        Ok(()) => from_system(&out),
-        Err(_) => local,
+    if let Some(z) = kyiv()
+        && unsafe { TzSpecificLocalTimeToSystemTimeEx(Some(z), &to_system(local), &mut out) }.is_ok()
+    {
+        return from_system(&out);
     }
+    let summer = local - 3 * 3600;
+    if rule_offset(summer) == 3 * 3600 { summer } else { local - 2 * 3600 }
 }
 
 pub fn utc_now() -> i64 {
@@ -114,6 +127,26 @@ mod tests {
             let (y, m, dd) = civil_from_days(d);
             assert_eq!(days_from_civil(y, m, dd), d);
         }
+    }
+
+    #[test]
+    fn own_rule_agrees_with_windows() {
+        if kyiv().is_none() {
+            println!("no Kyiv time zone in this Windows");
+            return;
+        }
+        let start = days_from_civil(2026, 1, 1) * DAY;
+        for utc in (start..start + 730 * DAY).step_by(3600) {
+            assert_eq!(utc + rule_offset(utc), to_local(utc), "{:?}", civil_from_days(utc / DAY));
+        }
+    }
+
+    #[test]
+    fn clock_change_moments() {
+        let march = days_from_civil(2026, 3, 29) * DAY + 3600;
+        let october = days_from_civil(2026, 10, 25) * DAY + 3600;
+        assert_eq!((rule_offset(march - 1), rule_offset(march)), (7200, 10_800));
+        assert_eq!((rule_offset(october - 1), rule_offset(october)), (10_800, 7200));
     }
 
     #[test]

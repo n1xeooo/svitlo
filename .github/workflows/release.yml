@@ -14,13 +14,13 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Tag matches Cargo.toml
         run: |
           $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
           if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME, Cargo.toml $v" }
           "VERSION=$v" >> $env:GITHUB_ENV
-      - run: cargo test --release --locked
+      - run: cargo test --release --locked -- --show-output
       - run: cargo build --release --locked
       - name: Publish
         run: |
