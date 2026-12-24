@@ -41,7 +41,7 @@ const MSG_CATALOG: u32 = WM_APP + 2;
 const MSG_SETTINGS: u32 = WM_APP + 3;
 const MSG_BLOCKED: u32 = WM_APP + 4;
 const MSG_PLACES: u32 = WM_APP + 5;
-const MSG_NEW_VERSION: u32 = WM_APP + 6;
+const MSG_UPDATE: u32 = WM_APP + 6;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// After an error, whatever interval the user has chosen.
@@ -86,6 +86,8 @@ struct App {
     toasts: Sender<toast::Job>,
     /// A new version is in place and waits for a restart.
     new_version: bool,
+    updates: Sender<()>,
+    update: settings::Update,
     /// Notifications of this program are switched off in Windows.
     blocked: bool,
     /// The server has answered (or failed) since the start or the last change of queue.
@@ -232,6 +234,9 @@ pub fn run(after_update: bool) {
         let toasts = toast::start(move |blocked| {
             let _ = PostMessageW(Some(HWND(owner as *mut _)), MSG_BLOCKED, WPARAM(blocked as usize), LPARAM(0));
         });
+        let updates = update::start(move |outcome| {
+            let _ = PostMessageW(Some(HWND(owner as *mut _)), MSG_UPDATE, WPARAM(outcome as usize), LPARAM(0));
+        });
         let cached = config::load_cache(&config.target).and_then(|b| Schedule::parse(&b).ok());
         let interval = config.interval();
         let (key, target, handle) = (config.key().to_string(), config.target.clone(), main.0 as isize);
@@ -263,14 +268,13 @@ pub fn run(after_update: bool) {
                 told: None,
                 toasts,
                 new_version: false,
+                updates,
+                update: settings::Update::default(),
                 blocked: false,
                 answered: false,
             })
         });
         std::thread::spawn(move || fetch_loop(handle, key, target, interval, wake));
-        update::start(move || {
-            let _ = PostMessageW(Some(HWND(handle as *mut _)), MSG_NEW_VERSION, WPARAM(0), LPARAM(0));
-        });
         with_app(|a| {
             if after_update && a.config.notifications.enabled {
                 a.notify(Event::Updated);
@@ -311,8 +315,8 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             MSG_BLOCKED => {
                 with_app(|a| a.blocked = wp.0 != 0);
             }
-            MSG_NEW_VERSION => {
-                with_app(|a| a.new_version = true);
+            MSG_UPDATE => {
+                with_app(|a| a.update_checked(wp.0));
             }
             MSG_PLACES => show_places(),
             MSG_SETTINGS => {
@@ -569,8 +573,11 @@ impl App {
                 self.sync_settings();
             }
         }
-        // Not while the user is in the middle of something here.
-        if self.new_version && !self.menu_open && !self.popup_open && !self.settings_open() && update::restart() {
+        // Not while the user is in the middle of something here, unless they asked for it.
+        let asked = self.update == settings::Update::Checking;
+        let busy = self.menu_open || self.popup_open || (self.settings_open() && !asked);
+        if self.new_version && !busy && update::restart() {
+            self.save_changes();
             unsafe {
                 let _ = DestroyWindow(self.widget);
                 PostQuitMessage(0);
@@ -613,7 +620,7 @@ impl App {
 
     fn settings_state(&self) -> settings::State<'_> {
         let (dark, blocked) = self.settings_drawn;
-        settings::State { config: &self.config, dark, blocked, focus: self.settings_focus }
+        settings::State { config: &self.config, dark, blocked, update: self.update, focus: self.settings_focus }
     }
 
     fn settings_hits(&self) -> (Vec<(crate::canvas::Rect, Hit)>, f32) {
@@ -624,6 +631,7 @@ impl App {
         unsafe {
             if !self.settings_open() {
                 self.settings_focus = None;
+                self.update = settings::Update::NotAsked;
                 self.settings = CreateWindowExW(
                     WINDOW_EX_STYLE(0),
                     w!("SvitloSettings"),
@@ -762,6 +770,11 @@ impl App {
             Some(Hit::Place) => unsafe {
                 let _ = PostMessageW(Some(self.main), MSG_PLACES, WPARAM(0), LPARAM(0));
             },
+            Some(Hit::CheckUpdates) => {
+                // If a new version is already in place, the next tick restarts into it.
+                self.update = settings::Update::Checking;
+                let _ = self.updates.send(());
+            }
             Some(Hit::Test) => self.notify(Event::Test),
             Some(Hit::WindowsSettings) => unsafe {
                 ShellExecuteW(None, w!("open"), w!("ms-settings:notifications"), None, None, SW_SHOWNORMAL);
@@ -774,6 +787,18 @@ impl App {
         }
         self.sync_settings();
         self.place_widget(); // its text depends on the language
+    }
+
+    fn update_checked(&mut self, outcome: usize) {
+        let asked = self.update == settings::Update::Checking;
+        if outcome == update::Outcome::Ready as usize {
+            self.new_version = true;
+            self.tick();
+        } else if asked {
+            let latest = outcome == update::Outcome::Latest as usize;
+            self.update = if latest { settings::Update::Latest } else { settings::Update::Failed };
+            self.sync_settings();
+        }
     }
 
     fn place_widget(&mut self) {

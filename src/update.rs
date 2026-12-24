@@ -9,6 +9,7 @@ use serde::Deserialize;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 
@@ -64,13 +65,26 @@ fn passes_self_test(exe: &Path) -> bool {
     false
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Outcome {
+    /// This is the newest version.
+    Latest,
+    /// Could not check, download or start the new version.
+    Failed,
+    /// The new version is in place; restart to use it.
+    Ready,
+}
+
 /// `bad` remembers a release that failed, so it is not downloaded again and again.
-fn try_update(exe: &Path, bad: &mut String) -> Option<()> {
+fn try_update(exe: &Path, bad: &mut String) -> Option<Outcome> {
     let (200, body) = http::get(HOST, &format!("{RELEASES}/latest/download/version.json"), None).ok()? else {
         return None;
     };
     let latest: Latest = serde_json::from_slice(&body).ok()?;
-    if !newer(&latest.version, VERSION) || *bad == latest.sha256 {
+    if !newer(&latest.version, VERSION) {
+        return Some(Outcome::Latest);
+    }
+    if *bad == latest.sha256 {
         return None;
     }
     let (200, file) = http::get(HOST, &format!("{RELEASES}/download/v{}/Svitlo.exe", latest.version), None).ok()? else {
@@ -94,13 +108,15 @@ fn try_update(exe: &Path, bad: &mut String) -> Option<()> {
         let _ = std::fs::rename(&old, exe);
         return None;
     }
-    Some(())
+    Some(Outcome::Ready)
 }
 
-/// Checks in the background; calls `ready` once a new version is in place.
-pub fn start(ready: impl Fn() + Send + 'static) {
-    let Ok(exe) = std::env::current_exe() else { return };
+/// Checks in the background and whenever the returned sender is used.
+/// `report` gets the outcome of every check; after `Ready` there are no more.
+pub fn start(report: impl Fn(Outcome) + Send + 'static) -> Sender<()> {
+    let (check, asked) = channel();
     std::thread::spawn(move || {
+        let Ok(exe) = std::env::current_exe() else { return };
         // The previous version may still be closing.
         for _ in 0..20 {
             match std::fs::remove_file(beside(&exe, ".old")) {
@@ -108,15 +124,20 @@ pub fn start(ready: impl Fn() + Send + 'static) {
                 _ => break,
             }
         }
-        if cfg!(debug_assertions) {
-            return; // do not replace a development build
-        }
         let mut bad = String::new();
-        while try_update(&exe, &mut bad).is_none() {
-            std::thread::sleep(EVERY);
+        loop {
+            // Never replace a development build.
+            let outcome = if cfg!(debug_assertions) { None } else { try_update(&exe, &mut bad) };
+            let outcome = outcome.unwrap_or(Outcome::Failed);
+            // Clicks made while this check was running are answered by it.
+            while asked.try_recv().is_ok() {}
+            report(outcome);
+            if outcome == Outcome::Ready || asked.recv_timeout(EVERY) == Err(RecvTimeoutError::Disconnected) {
+                return;
+            }
         }
-        ready();
     });
+    check
 }
 
 /// Starts the new version; the caller then exits.

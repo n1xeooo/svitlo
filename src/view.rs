@@ -328,7 +328,7 @@ mod tests {
     #[ignore]
     fn settings_previews() {
         use crate::config::{Config, Theme};
-        use crate::settings::{State, WIDTH, draw};
+        use crate::settings::{State, Update, WIDTH, draw};
         let dir = std::path::PathBuf::from(std::env::var("SVITLO_PREVIEW").unwrap());
         let p = Painter::new().unwrap();
         for (name, lang, theme, enabled, blocked, focus) in [
@@ -340,7 +340,7 @@ mod tests {
             c.notifications.enabled = enabled;
             c.notifications.before_on.enabled = false;
             c.notifications.before_off.minutes = 90;
-            let s = State { config: &c, dark: theme == Theme::Dark, blocked, focus };
+            let s = State { config: &c, dark: theme == Theme::Dark, blocked, update: if blocked { Update::Latest } else { Update::Checking }, focus };
             let h = p.measure(|cv| draw(cv, &s)).1;
             save(&p.paint(WIDTH as i32, h as i32, 1.0, |cv| draw(cv, &s)).unwrap(), &dir.join(format!("{name}.bmp")), 0);
         }

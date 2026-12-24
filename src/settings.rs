@@ -32,6 +32,17 @@ pub enum Hit {
     OnMinutes(bool),
     Test,
     WindowsSettings,
+    CheckUpdates,
+}
+
+/// The result of a check the user asked for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Update {
+    #[default]
+    NotAsked,
+    Checking,
+    Latest,
+    Failed,
 }
 
 fn step(minutes: u32, up: bool) -> u32 {
@@ -47,7 +58,7 @@ fn step_refresh(minutes: u32, up: bool) -> u32 {
     if up { (minutes + 1).min(60) } else { minutes.min(61).saturating_sub(1).max(1) }
 }
 
-/// Applies a click to the config. `Place`, `Test` and `WindowsSettings` change nothing here.
+/// Applies a click to the config. The hits that open or start something change nothing here.
 pub fn apply(c: &mut Config, hit: Hit) {
     let n = &mut c.notifications;
     match hit {
@@ -60,7 +71,7 @@ pub fn apply(c: &mut Config, hit: Hit) {
         Hit::BeforeOn => n.before_on.enabled ^= true,
         Hit::OffMinutes(up) => n.before_off.minutes = step(n.before_off.minutes, up),
         Hit::OnMinutes(up) => n.before_on.minutes = step(n.before_on.minutes, up),
-        Hit::Place | Hit::Test | Hit::WindowsSettings => {}
+        Hit::Place | Hit::Test | Hit::WindowsSettings | Hit::CheckUpdates => {}
     }
 }
 
@@ -69,6 +80,7 @@ pub struct State<'a> {
     pub dark: bool,
     /// Notifications of this program are switched off in Windows.
     pub blocked: bool,
+    pub update: Update,
     /// Index into the returned areas, when the keyboard is used.
     pub focus: Option<usize>,
 }
@@ -197,8 +209,15 @@ pub fn draw(c: &Canvas, s: &State) -> (Vec<(Rect, Hit)>, f32) {
         y += 66.0;
     }
 
-    y += 18.0;
-    c.text(&format!("{} {}", t.version, crate::update::VERSION), left, y, Font(11.0, false), pal.dim);
+    hits.push((button(y + 8.0, t.update_check), Hit::CheckUpdates));
+    y += 58.0;
+    let status = match s.update {
+        Update::NotAsked => String::new(),
+        Update::Checking => format!(" · {}", t.update_checking),
+        Update::Latest => format!(" · {}", t.update_latest),
+        Update::Failed => format!(" · {}", t.update_failed),
+    };
+    c.text(&format!("{} {}{status}", t.version, crate::update::VERSION), left, y, Font(12.0, false), pal.dim);
     y -= 6.0;
 
     if let Some((r, _)) = s.focus.and_then(|i| hits.get(i)) {
@@ -214,7 +233,7 @@ mod tests {
 
     fn hits(c: &Config) -> Vec<Hit> {
         let p = Painter::new().unwrap();
-        let s = State { config: c, dark: false, blocked: false, focus: None };
+        let s = State { config: c, dark: false, blocked: false, update: Update::NotAsked, focus: None };
         p.measure(|cv| draw(cv, &s)).0.into_iter().map(|h| h.1).collect()
     }
 
