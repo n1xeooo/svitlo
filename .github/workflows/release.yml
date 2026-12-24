@@ -10,6 +10,7 @@ jobs:
     env:
       RUSTFLAGS: -C target-feature=+crt-static
       GH_TOKEN: ${{ github.token }}
+      SVITLO_API_KEY: ${{ secrets.SVITLO_API_KEY }}
     defaults:
       run:
         shell: pwsh
@@ -20,6 +21,8 @@ jobs:
           $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
           if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME, Cargo.toml $v" }
           "VERSION=$v" >> $env:GITHUB_ENV
+      - name: API key is set
+        run: if (-not $env:SVITLO_API_KEY) { throw "add the SVITLO_API_KEY secret" }
       - run: cargo test --release --locked -- --show-output
       - run: cargo build --release --locked
       - name: Publish

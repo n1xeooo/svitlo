@@ -234,7 +234,7 @@ pub fn run(after_update: bool) {
         });
         let cached = config::load_cache(&config.target).and_then(|b| Schedule::parse(&b).ok());
         let interval = config.interval();
-        let (key, target, handle) = (config.api_key.trim().to_string(), config.target.clone(), main.0 as isize);
+        let (key, target, handle) = (config.key().to_string(), config.target.clone(), main.0 as isize);
         APP.with(|a| {
             *a.borrow_mut() = Some(App {
                 main,

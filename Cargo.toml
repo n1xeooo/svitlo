@@ -1,6 +1,6 @@
 [package]
 name = "svitlo"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 description = "Taskbar indicator for scheduled power outages"
 build = "build.rs"

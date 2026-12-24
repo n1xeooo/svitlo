@@ -53,6 +53,8 @@ impl Default for Notifications {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// Only for using a key other than the built-in one.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub api_key: String,
     pub language: Lang,
     pub theme: Theme,
@@ -119,6 +121,14 @@ impl Config {
                 Ok(c)
             }
             Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// Release builds carry the shared key; it comes from the build environment, not the source.
+    pub fn key(&self) -> &str {
+        match self.api_key.trim() {
+            "" => option_env!("SVITLO_API_KEY").unwrap_or("").trim(),
+            own => own,
         }
     }
 

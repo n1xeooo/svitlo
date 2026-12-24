@@ -144,4 +144,22 @@ mod tests {
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         assert_eq!(sha256(b"abc").as_deref(), Some(abc));
     }
+
+    /// The published release can be downloaded, and its hash matches.
+    #[test]
+    #[ignore]
+    fn latest_release_is_sound() {
+        let (status, body) = http::get(HOST, &format!("{RELEASES}/latest/download/version.json"), None).unwrap();
+        println!("version.json: {status}, {} bytes", body.len());
+        let latest: Latest = serde_json::from_slice(&body).unwrap();
+        let path = format!("{RELEASES}/download/v{}/Svitlo.exe", latest.version);
+        let (status, file) = http::get(HOST, &path, None).unwrap();
+        println!("Svitlo.exe {}: {status}, {} bytes", latest.version, file.len());
+        assert_eq!(sha256(&file).unwrap(), latest.sha256);
+        let exe = std::env::temp_dir().join("svitlo-release-check.exe");
+        std::fs::write(&exe, file).unwrap();
+        let ok = passes_self_test(&exe);
+        let _ = std::fs::remove_file(&exe);
+        assert!(ok, "self-test failed");
+    }
 }
