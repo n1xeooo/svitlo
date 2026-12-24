@@ -3,8 +3,11 @@
   SVITLO_BRAND=<dir> cargo test brand_shots -- --ignored
   python docs/brand/make.py <dir>
 
-GitHub shows one README to everyone, but an SVG picks its own text: <switch> takes the
-first child whose systemLanguage matches the browser. Ukrainian, Russian, else English.
+GitHub shows one README to everyone, but an SVG can pick its own text. <switch> alone is
+not enough: it matches any language in the browser's list, so "English, Russian" would get
+Russian. Chromium labels a bare reset button in the language of its interface, so there the
+width of a hidden one decides first: Reset (5 letters), Скинути (7), Сбросить (8). Other
+languages with 7 or 8 letters are told apart by <switch>. Other browsers use <switch> only.
 """
 import base64, pathlib, re, struct, sys, zlib
 
@@ -38,10 +41,37 @@ def text(x, y, size, fill, uk, ru, en, weight=400, anchor="start"):
     return switch(one(uk), one(ru), one(en))
 
 
+CSS = """
+.r{position:relative;width:100%;height:100%}
+.b{position:absolute;left:0;top:0;visibility:hidden;margin:0;padding:0;border:0;font:20px monospace;anchor-name:--b}
+.c{position:absolute;left:0;top:0;width:0}
+.v{position:absolute;left:0;top:0;display:none}
+.v svg{display:block;overflow:visible}
+.uk{display:block}
+@supports (-webkit-app-region:drag) and (width:anchor-size(--b width)){
+.c{width:anchor-size(--b width);container-type:inline-size}
+.uk{display:none}
+@container (width<70px){.en{display:block}}
+@container (70px<=width<86px){.uk{display:block}}
+@container (86px<=width<100px){.ru{display:block}}
+@container (width>=100px){.en{display:block}}
+}"""
+
+
 def svg(name, w, h, label, body):
-    (OUT / name).write_text(
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{label}" {FONT}>{body}</svg>\n',
-        encoding="utf-8", newline="\n")
+    head = f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{label}" {FONT}>'
+    if "<switch>" in body:
+        whole = r'<switch><g systemLanguage="uk">(.*?)</g><g systemLanguage="ru">(.*?)</g><g>(.*?)</g></switch>'
+        defs = "".join(f'<g id="{l}">{re.sub(whole, lambda m: m[i], body, flags=re.S)}</g>' for i, l in enumerate(("uk", "ru", "en"), 1))
+        use = lambda l, only=True: f'<use {f"""systemLanguage="{l}" """ if only else ""}href="#{l}"/>'
+        pick = lambda cls, inner: (f'<div class="v {cls}"><svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">{inner}</svg></div>')
+        body = (f'<style>{CSS}</style><defs>{defs}</defs><foreignObject width="{w}" height="{h}"><div xmlns="http://www.w3.org/1999/xhtml" class="r">'
+                '<input type="reset" class="b"/><div class="c">'
+                + pick("uk", f'<switch>{use("uk")}{use("ru")}{use("en", False)}</switch>')
+                + pick("ru", f'<switch>{use("ru")}{use("uk")}{use("en", False)}</switch>')
+                + pick("en", use("en", False)) + "</div></div></foreignObject>")
+        body = body.replace("<style>" + CSS, "<style>" + CSS.replace("&", "&amp;").replace("<", "&lt;"))
+    (OUT / name).write_text(head + body + "</svg>\n", encoding="utf-8", newline="\n")
 
 
 def day(w, h):

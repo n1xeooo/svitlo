@@ -1,4 +1,4 @@
-<!-- The pictures show Ukrainian, Russian or English text depending on the browser language: see docs/brand/make.py -->
+<!-- The pictures show Ukrainian, Russian or English text depending on the browser interface language: see docs/brand/make.py -->
 <p align="center"><img src="docs/brand/hero.svg" width="100%" alt="Svitlo: see how long the power will last, on the Windows taskbar. Poltava region."></p>
 
 <p align="center"><a href="https://github.com/n1xeooo/svitlo/releases/latest/download/Svitlo.exe"><img src="docs/brand/download.svg" height="58" alt="Download for Windows"></a></p>
