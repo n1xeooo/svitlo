@@ -1,44 +1,12 @@
-# Svitlo
+<!-- The pictures show Ukrainian, Russian or English text depending on the browser language: see docs/brand/make.py -->
+<p align="center"><img src="docs/brand/hero.svg" width="100%" alt="Svitlo: see how long the power will last, on the Windows taskbar. Poltava region."></p>
 
-Індикатор світла на панелі задач Windows 10/11 для Полтавської області. Rust, один файл `Svitlo.exe`.
+<p align="center"><a href="https://github.com/n1xeooo/svitlo/releases/latest/download/Svitlo.exe"><img src="docs/brand/download.svg" height="58" alt="Download for Windows"></a></p>
 
-## Встановлення
+<p align="center"><img src="docs/brand/states.svg" width="100%" alt="Yellow dot: power is on, counting down to the outage. Red dot: power is off, counting down to its return. &gt; 3h: no change until the published schedule ends."></p>
 
-1. Завантажте `Svitlo.exe` з [останнього випуску](https://github.com/n1xeooo/svitlo/releases/latest) у власну теку, наприклад `C:\Svitlo`.
-2. Запустіть його й виберіть свою чергу в налаштуваннях. Більше нічого вводити не треба.
+<p align="center"><img src="docs/brand/guide.svg" width="100%" alt="Save Svitlo.exe to a folder of its own, run it, click the indicator, open the settings and choose your queue. Shows the day on hover, sends urgent notifications, updates itself."></p>
 
-Оновлення встановлюються самі: програма раз на 2 хвилини перевіряє випуски, звіряє SHA-256 завантаженого
-файлу, робить пробний запуск і перезапускається. Перевірити вручну можна кнопкою в налаштуваннях.
-
-## Можливості
-
-- 🟡 світло є, відлік до вимкнення · 🔴 світла немає, відлік до увімкнення · сірий: немає даних
-- `> 1 год`: до кінця опублікованого графіка змін немає, що далі, ще невідомо
-- `!` перед часом: екстрені відключення, графік може не діяти
-- Наведення показує добову шкалу (і завтрашню, коли її опублікують)
-- Клік відкриває меню: налаштування, оновлення, автозапуск, вихід
-- Налаштування: черга, мова (українська, English, русский), тема (як у Windows, світла, темна),
-  інтервал оновлення графіка (від 3 до 60 хвилин; частіше програма не запитує ні за яких умов) і термінові сповіщення за вибраний час до вимкнення
-  та увімкнення й про аварійні відключення. Кожне вимикається окремо або всі разом.
-  Повторний запуск `Svitlo.exe` теж відкриває це вікно
-
-## Налаштування
-
-Налаштування зберігаються у `svitlo.json` поруч із програмою і змінюються через її вікно.
-
-Останній графік лежить у `svitlo-cache.json`
-і показується, коли немає інтернету.
-
-## Збірка
-
-```
-cargo test
-cargo build --release
-```
-
-Потрібен Rust і `windres` (MinGW) або Windows SDK: для іконки та маніфесту.
-
-Ключ API береться під час збірки зі змінної `SVITLO_API_KEY` (для випусків це секрет репозиторію).
-
-Новий випуск: змініть `version` у `Cargo.toml`, зробіть коміт і тег `v<версія>`, надішліть обидва.
-GitHub Actions збере програму й опублікує її.
+<p align="center">
+  <a href="docs/README.uk.md">Українська</a> · <a href="docs/README.ru.md">Русский</a> · <a href="docs/README.en.md">English</a>
+</p>

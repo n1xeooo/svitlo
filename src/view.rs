@@ -324,6 +324,20 @@ mod tests {
         }
     }
 
+    /// Raw premultiplied BGRA pictures of the popup for docs/brand/make.py.
+    #[test]
+    #[ignore]
+    fn brand_shots() {
+        let Ok(dir) = std::env::var("SVITLO_BRAND") else { return };
+        let (p, t) = (Painter::new().unwrap(), Target::default());
+        let real = sample(REAL, "null", false);
+        for (name, lang) in [("uk", Lang::Uk), ("ru", Lang::Ru), ("en", Lang::En)] {
+            let b = popup(&p, &view(lang, &t, Some(&real), at(0, 12, 20)), 2.0, false).unwrap();
+            let bytes: Vec<u8> = b.pixels().iter().flat_map(|p| p.to_le_bytes()).collect();
+            std::fs::write(format!("{dir}/{name}-{}x{}.bgra", b.width, b.height), bytes).unwrap();
+        }
+    }
+
     #[test]
     #[ignore]
     fn settings_previews() {
