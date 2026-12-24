@@ -301,6 +301,10 @@ pub fn run(after_update: bool) {
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             DispatchMessageW(&msg);
         }
+        // Release Direct2D and the rest now: left to the end of the process, this would
+        // happen while Windows is already unloading libraries, and crash.
+        let app = APP.with(|a| a.borrow_mut().take());
+        drop(app);
     }
 }
 
