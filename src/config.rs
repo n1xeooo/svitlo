@@ -87,11 +87,16 @@ impl Default for Config {
     }
 }
 
-/// The last good answer, so that a restart without internet still shows the schedule.
-#[derive(Serialize, Deserialize)]
-struct Cache {
-    target: Target,
-    body: String,
+/// The request limit, for every reason to ask the server there is.
+pub const MIN_MINUTES: u32 = 3;
+
+/// The last good answer, so that a restart without internet still shows the schedule,
+/// and the time of the last request, so that a restart does not get around the limit.
+#[derive(Default, Serialize, Deserialize)]
+pub struct Cache {
+    /// UTC seconds.
+    pub requested: i64,
+    pub body: String,
 }
 
 fn path(name: &str) -> PathBuf {
@@ -108,6 +113,7 @@ impl Config {
         match std::fs::read_to_string(file()) {
             Ok(s) => serde_json::from_str(s.trim_start_matches('\u{feff}'))
                 .map(|mut c: Self| {
+                    c.refresh_minutes = c.refresh_minutes.max(MIN_MINUTES);
                     // Earlier versions offered other regions.
                     if !c.target.operator.starts_with("poltavska_oblast_") {
                         c.target = Target::default();
@@ -133,7 +139,7 @@ impl Config {
     }
 
     pub fn interval(&self) -> Duration {
-        Duration::from_secs(self.refresh_minutes.clamp(1, 1440) as u64 * 60)
+        Duration::from_secs(self.refresh_minutes.clamp(MIN_MINUTES, 1440) as u64 * 60)
     }
 
     pub fn save(&self) {
@@ -149,14 +155,15 @@ fn write(name: &str, text: &str) {
     }
 }
 
-pub fn save_cache(target: &Target, body: &str) {
-    let c = Cache { target: target.clone(), body: body.into() };
-    write("svitlo-cache.json", &serde_json::to_string(&c).unwrap_or_default());
-}
+impl Cache {
+    pub fn load() -> Self {
+        let text = std::fs::read_to_string(path("svitlo-cache.json")).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    }
 
-pub fn load_cache(target: &Target) -> Option<String> {
-    let c: Cache = serde_json::from_str(&std::fs::read_to_string(path("svitlo-cache.json")).ok()?).ok()?;
-    (c.target == *target).then_some(c.body)
+    pub fn save(&self) {
+        write("svitlo-cache.json", &serde_json::to_string(self).unwrap_or_default());
+    }
 }
 
 #[cfg(test)]

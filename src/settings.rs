@@ -1,7 +1,7 @@
 //! The settings window: how it looks and what each click does to the config.
 
 use crate::canvas::{Canvas, Color, Font, Rect, rgb};
-use crate::config::{Config, Rule, Theme};
+use crate::config::{Config, MIN_MINUTES, Rule, Theme};
 use crate::i18n::{LANGS, Lang};
 use crate::view::palette;
 
@@ -53,9 +53,9 @@ fn step(minutes: u32, up: bool) -> u32 {
     }
 }
 
-/// The refresh interval goes one minute at a time, from 1 to 60.
+/// The refresh interval goes one minute at a time, from 3 to 60.
 fn step_refresh(minutes: u32, up: bool) -> u32 {
-    if up { (minutes + 1).min(60) } else { minutes.min(61).saturating_sub(1).max(1) }
+    if up { (minutes + 1).min(60) } else { minutes.min(61).saturating_sub(1).max(MIN_MINUTES) }
 }
 
 /// Applies a click to the config. The hits that open or start something change nothing here.
@@ -245,8 +245,8 @@ mod tests {
         assert_eq!(step(180, true), 180);
         assert_eq!(step(17, false), 15);
         assert_eq!(step(17, true), 20);
-        assert_eq!((step_refresh(3, true), step_refresh(3, false)), (4, 2));
-        assert_eq!((step_refresh(1, false), step_refresh(60, true)), (1, 60));
+        assert_eq!((step_refresh(3, true), step_refresh(3, false)), (4, 3));
+        assert_eq!((step_refresh(5, false), step_refresh(60, true)), (4, 60));
         assert_eq!((step_refresh(500, false), step_refresh(500, true)), (60, 60));
     }
 

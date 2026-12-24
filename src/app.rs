@@ -4,10 +4,10 @@
 //! together with it. A hidden window owns the timers and the menu and outlives
 //! Explorer restarts; the once-a-second tick recreates the widget when needed.
 
-use crate::api::{self, Operator};
+use crate::api;
 use crate::canvas::{Bitmap, Painter};
-use crate::config::{self, Config, Target, Theme};
-use crate::model::{Schedule, Status};
+use crate::config::{self, Cache, Config, MIN_MINUTES, Target, Theme};
+use crate::model::{Region, Schedule, Status};
 use crate::notify::{self, Event};
 use crate::settings::{self, Hit};
 use crate::time;
@@ -37,17 +37,16 @@ const FADE: usize = 3;
 /// Repeats a held − or + in the settings.
 const REPEAT: usize = 4;
 const MSG_FETCHED: u32 = WM_APP + 1;
-const MSG_CATALOG: u32 = WM_APP + 2;
 const MSG_SETTINGS: u32 = WM_APP + 3;
 const MSG_BLOCKED: u32 = WM_APP + 4;
 const MSG_PLACES: u32 = WM_APP + 5;
 const MSG_UPDATE: u32 = WM_APP + 6;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
-/// After an error, whatever interval the user has chosen.
-const RETRY: Duration = Duration::from_secs(60);
+/// Nothing makes requests more often than this. Seconds.
+const MIN_GAP: i64 = MIN_MINUTES as i64 * 60;
 /// After the API said the request limit is used up.
-const PAUSE: Duration = Duration::from_secs(10 * 60);
+const PAUSE: i64 = 10 * 60;
 const FADE_STEPS: u32 = 8;
 const SETTINGS_STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_OVERLAPPED.0 | WS_CAPTION.0 | WS_SYSMENU.0);
 
@@ -63,9 +62,11 @@ struct App {
     config: Config,
     schedule: Option<Schedule>,
     error: Option<api::Error>,
-    catalog: Vec<Operator>,
+    region: Option<Region>,
     worker: Sender<Wake>,
-    last_request: Instant,
+    /// UTC seconds of the last request to the server.
+    requested: i64,
+    last_ask: Instant,
     /// What the widget shows now: rectangle, text, dark theme, hover, dot state.
     drawn: Option<(RECT, String, bool, bool, Status)>,
     hover: bool,
@@ -90,7 +91,7 @@ struct App {
     update: settings::Update,
     /// Notifications of this program are switched off in Windows.
     blocked: bool,
-    /// The server has answered (or failed) since the start or the last change of queue.
+    /// The server has answered (or failed) since the start.
     /// Until then the schedule is an old copy, not good enough for a notification.
     answered: bool,
 }
@@ -106,8 +107,8 @@ fn with_app<T>(f: impl FnOnce(&mut App) -> T) -> Option<T> {
 }
 
 struct Fetched {
-    target: Target,
-    result: Result<Schedule, api::Error>,
+    requested: i64,
+    result: Result<Region, api::Error>,
 }
 
 /// `HWND` holds a pointer and is not `Send`; its value is fine to use from any thread.
@@ -121,44 +122,54 @@ fn post<T>(main: isize, msg: u32, data: T) {
 }
 
 enum Wake {
-    Fetch(Target),
+    /// As soon as the limit allows.
+    Refresh,
     /// Only a new interval: no extra request.
     Interval(Duration),
 }
 
-fn fetch_loop(main: isize, key: String, mut target: Target, mut interval: Duration, wake: Receiver<Wake>) {
-    let mut have_catalog = false;
+/// Seconds until the next request may go out.
+fn wait_left(now: i64, requested: i64, interval: i64, last: Option<api::Error>, asked: bool) -> i64 {
+    let gap = match last {
+        Some(api::Error::RateLimit) => PAUSE.max(interval),
+        Some(_) => MIN_GAP,
+        None if asked => MIN_GAP,
+        None => interval.max(MIN_GAP),
+    };
+    // The clamp also covers a computer clock that was set back.
+    (requested + gap - now).clamp(0, gap)
+}
+
+/// The only place that asks the server for the schedule.
+fn fetch_loop(main: isize, key: String, mut cache: Cache, interval: Duration, wake: Receiver<Wake>) {
+    let mut interval = interval.as_secs() as i64;
+    let mut last = None;
+    let mut asked = true;
     loop {
-        let result = api::queue(&target, &key)
-            .and_then(|body| Schedule::parse(&body).map(|s| (s, body)).map_err(|_| api::Error::Server))
-            .map(|(schedule, body)| {
-                config::save_cache(&target, &body);
-                schedule
-            });
-        // A queue that vanished means the operator renumbered them.
-        have_catalog &= !matches!(result, Err(api::Error::QueueGone));
-        let started = Instant::now();
-        let limited = matches!(result, Err(api::Error::RateLimit));
-        let failed = result.is_err();
-        post(main, MSG_FETCHED, Fetched { target: target.clone(), result });
-        if !have_catalog && !limited {
-            if let Ok(list) = api::catalog(&key) {
-                have_catalog = true;
-                post(main, MSG_CATALOG, list);
-            }
-        }
         loop {
-            let wait = if limited { PAUSE.max(interval) } else if failed { RETRY } else { interval };
-            match wake.recv_timeout(wait.saturating_sub(started.elapsed())) {
-                Ok(Wake::Fetch(t)) => {
-                    target = t;
-                    break;
-                }
-                Ok(Wake::Interval(i)) => interval = i,
-                Err(RecvTimeoutError::Timeout) => break,
+            let left = wait_left(time::utc_now(), cache.requested, interval, last, asked);
+            if left == 0 {
+                break;
+            }
+            match wake.recv_timeout(Duration::from_secs(left as u64)) {
+                Ok(Wake::Refresh) => asked = true,
+                Ok(Wake::Interval(i)) => interval = i.as_secs() as i64,
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
+        asked = false;
+        // Written down first: a restart in the middle must not get around the limit.
+        cache.requested = time::utc_now();
+        cache.save();
+        let result = api::region(&key).and_then(|body| {
+            let region = Region::parse(&body).map_err(|_| api::Error::Server)?;
+            cache.body = body;
+            cache.save();
+            Ok(region)
+        });
+        last = result.as_ref().err().copied();
+        post(main, MSG_FETCHED, Fetched { requested: cache.requested, result });
     }
 }
 
@@ -237,9 +248,11 @@ pub fn run(after_update: bool) {
         let updates = update::start(move |outcome| {
             let _ = PostMessageW(Some(HWND(owner as *mut _)), MSG_UPDATE, WPARAM(outcome as usize), LPARAM(0));
         });
-        let cached = config::load_cache(&config.target).and_then(|b| Schedule::parse(&b).ok());
+        let cache = Cache::load();
+        let region = Region::parse(&cache.body).ok();
+        let requested = cache.requested;
         let interval = config.interval();
-        let (key, target, handle) = (config.key().to_string(), config.target.clone(), main.0 as isize);
+        let (key, handle) = (config.key().to_string(), main.0 as isize);
         APP.with(|a| {
             *a.borrow_mut() = Some(App {
                 main,
@@ -247,12 +260,13 @@ pub fn run(after_update: bool) {
                 taskbar: HWND::default(),
                 popup,
                 painter,
+                schedule: region.as_ref().and_then(|r| r.schedule(&config.target)),
+                region,
                 config,
-                schedule: cached,
                 error: None,
-                catalog: Vec::new(),
                 worker,
-                last_request: Instant::now(),
+                requested,
+                last_ask: Instant::now(),
                 drawn: None,
                 hover: false,
                 menu_open: false,
@@ -274,7 +288,7 @@ pub fn run(after_update: bool) {
                 answered: false,
             })
         });
-        std::thread::spawn(move || fetch_loop(handle, key, target, interval, wake));
+        std::thread::spawn(move || fetch_loop(handle, key, cache, interval, wake));
         with_app(|a| {
             if after_update && a.config.notifications.enabled {
                 a.notify(Event::Updated);
@@ -307,10 +321,6 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             MSG_FETCHED => {
                 let f = *Box::from_raw(lp.0 as *mut Fetched);
                 with_app(|a| a.fetched(f));
-            }
-            MSG_CATALOG => {
-                let list = *Box::from_raw(lp.0 as *mut Vec<Operator>);
-                with_app(|a| a.catalog = list);
             }
             MSG_BLOCKED => {
                 with_app(|a| a.blocked = wp.0 != 0);
@@ -531,29 +541,41 @@ impl App {
     }
 
     fn refresh(&mut self) {
-        self.last_request = Instant::now();
-        let _ = self.worker.send(Wake::Fetch(self.config.target.clone()));
+        self.last_ask = Instant::now();
+        let _ = self.worker.send(Wake::Refresh);
+    }
+
+    /// Whether the limit allows a request right now.
+    fn may_refresh(&self) -> bool {
+        wait_left(time::utc_now(), self.requested, 0, self.error, true) == 0
     }
 
     fn fetched(&mut self, f: Fetched) {
-        if f.target != self.config.target {
-            return; // the user has since chosen another queue
-        }
-        self.error = f.result.as_ref().err().copied();
+        self.requested = f.requested;
         self.answered = true;
-        if let Ok(s) = f.result {
-            let event = notify::emergency(&self.config.notifications, self.schedule.as_ref(), &s);
-            self.schedule = Some(s);
-            if let Some(e) = event {
-                self.notify(e);
+        self.error = f.result.as_ref().err().copied();
+        if let Ok(region) = f.result {
+            match region.schedule(&self.config.target) {
+                Some(s) => {
+                    let event = notify::emergency(&self.config.notifications, self.schedule.as_ref(), &s);
+                    self.schedule = Some(s);
+                    if let Some(e) = event {
+                        self.notify(e);
+                    }
+                }
+                None => {
+                    self.schedule = None;
+                    self.error = Some(api::Error::QueueGone);
+                }
             }
+            self.region = Some(region);
         }
         self.popup_minute = 0;
         self.tick();
     }
 
     fn tick(&mut self) {
-        if self.schedule.is_some() && self.view().status() == Status::Unknown && self.last_request.elapsed() > RETRY {
+        if self.schedule.is_some() && self.view().status() == Status::Unknown && self.last_ask.elapsed().as_secs() as i64 > MIN_GAP {
             self.refresh(); // a new day began
         }
         if let Some(s) = self.schedule.as_ref().filter(|_| self.answered)
@@ -965,13 +987,14 @@ impl App {
     }
 
     fn choose(&mut self, target: Target) {
-        self.schedule = config::load_cache(&target).and_then(|b| Schedule::parse(&b).ok());
-        self.error = None;
+        // No request: the last answer has every queue.
+        self.schedule = self.region.as_ref().and_then(|r| r.schedule(&target));
+        if self.error == Some(api::Error::QueueGone) {
+            self.error = None;
+        }
         self.told = None;
-        self.answered = false;
         self.config.target = target;
         self.config.save();
-        self.refresh();
         self.tick();
     }
 }
@@ -1059,7 +1082,8 @@ fn build_places(a: &App) -> (HMENU, Vec<Target>) {
     let checked = |on: bool| if on { MF_CHECKED } else { MF_UNCHECKED };
     unsafe {
         let menu = CreatePopupMenu().unwrap_or_default();
-        for op in &a.catalog {
+        let operators = a.region.as_ref().map_or(&[][..], |r| &r.operators);
+        for op in operators {
             let main_operator = op.kind == "oblenergo";
             let list = if main_operator { menu } else { CreatePopupMenu().unwrap_or_default() };
             for q in &op.queues {
@@ -1074,7 +1098,7 @@ fn build_places(a: &App) -> (HMENU, Vec<Target>) {
                 let _ = AppendMenuW(menu, flags, list.0 as usize, &HSTRING::from(name));
             }
         }
-        if a.catalog.is_empty() {
+        if operators.is_empty() {
             let _ = AppendMenuW(menu, MF_GRAYED, 0, &HSTRING::from(s.places_loading));
         }
         (menu, targets)
@@ -1092,7 +1116,7 @@ fn build_menu(a: &App) -> (HMENU, Vec<Action>) {
         };
         item(menu, MF_STRING, Action::Settings, s.menu_settings);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        item(menu, MF_STRING, Action::Refresh, s.menu_refresh);
+        item(menu, if a.may_refresh() { MF_STRING } else { MF_GRAYED }, Action::Refresh, s.menu_refresh);
         let on = autostart();
         item(menu, if on { MF_CHECKED } else { MF_UNCHECKED }, Action::Autostart(!on), s.menu_autostart);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
@@ -1104,6 +1128,24 @@ fn build_menu(a: &App) -> (HMENU, Vec<Action>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn never_more_often_than_every_three_minutes() {
+        let errors = [None, Some(api::Error::Offline), Some(api::Error::Server), Some(api::Error::RateLimit)];
+        for last in errors {
+            for asked in [false, true] {
+                for interval in [0, 60, 180, 600] {
+                    assert!(wait_left(1000 + 179, 1000, interval, last, asked) >= 1);
+                }
+            }
+        }
+        assert_eq!(wait_left(1180, 1000, 600, None, true), 0);
+        assert_eq!(wait_left(1180, 1000, 600, None, false), 420);
+        assert_eq!(wait_left(1180, 1000, 180, Some(api::Error::RateLimit), true), 420);
+        assert_eq!(wait_left(9000, 0, 180, None, true), 0);
+        // The clock was set back: wait, but not forever.
+        assert_eq!(wait_left(500, 1000, 180, None, true), 180);
+    }
 
     #[test]
     fn makes_room_for_other_widgets() {
