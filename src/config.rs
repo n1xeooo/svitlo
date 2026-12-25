@@ -114,10 +114,6 @@ impl Config {
             Ok(s) => serde_json::from_str(s.trim_start_matches('\u{feff}'))
                 .map(|mut c: Self| {
                     c.refresh_minutes = c.refresh_minutes.max(MIN_MINUTES);
-                    // Earlier versions offered other regions.
-                    if !c.target.operator.starts_with("poltavska_oblast_") {
-                        c.target = Target::default();
-                    }
                     c
                 })
                 .map_err(|e| e.to_string()),
