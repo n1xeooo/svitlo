@@ -15,6 +15,7 @@ use crate::toast;
 use crate::update;
 use crate::view::{self, View};
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -23,6 +24,7 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::Memory::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcessId};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
@@ -58,7 +60,9 @@ struct App {
     widget: HWND,
     taskbar: HWND,
     popup: HWND,
-    painter: Painter,
+    /// Direct2D and the fonts take megabytes and are needed for a few milliseconds
+    /// a minute, so they exist only while something is being drawn or shown.
+    painter: RefCell<Option<Rc<Painter>>>,
     config: Config,
     schedule: Option<Schedule>,
     error: Option<api::Error>,
@@ -232,10 +236,9 @@ pub fn run(after_update: bool) {
             CreateWindowExW(ex, class, w!("Svitlo"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)
         };
         let floating = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        let (Ok(main), Ok(popup), Ok(painter)) = (
+        let (Ok(main), Ok(popup)) = (
             window(WS_EX_TOOLWINDOW, w!("SvitloMain")),
             window(floating, w!("SvitloPopup")),
-            Painter::new(),
         ) else {
             return;
         };
@@ -259,7 +262,7 @@ pub fn run(after_update: bool) {
                 widget: HWND::default(),
                 taskbar: HWND::default(),
                 popup,
-                painter,
+                painter: RefCell::new(None),
                 schedule: region.as_ref().and_then(|r| r.schedule(&config.target)),
                 region,
                 config,
@@ -540,6 +543,31 @@ impl App {
         }
     }
 
+    fn painter(&self) -> Option<Rc<Painter>> {
+        let mut p = self.painter.borrow_mut();
+        if p.is_none() {
+            *p = Painter::new().ok().map(Rc::new);
+        }
+        p.clone()
+    }
+
+    /// Lets go of the drawing tools and returns the freed memory to Windows.
+    fn rest(&self) {
+        if self.popup_open || self.settings_open() || self.painter.borrow_mut().take().is_none() {
+            return;
+        }
+        // HEAP_OPTIMIZE_RESOURCES_INFORMATION: version 1, no flags.
+        let info = [1u32, 0];
+        unsafe {
+            let _ = HeapSetInformation(
+                None,
+                HeapOptimizeResources,
+                Some(&info as *const _ as *const _),
+                size_of_val(&info),
+            );
+        }
+    }
+
     fn scale(&self) -> f32 {
         unsafe { GetDpiForWindow(self.taskbar) }.max(96) as f32 / 96.0
     }
@@ -614,6 +642,7 @@ impl App {
         if self.popup_open && self.popup_minute != time::utc_now() / 60 {
             self.draw_popup();
         }
+        self.rest();
     }
 
     fn dark(&self) -> bool {
@@ -650,7 +679,7 @@ impl App {
     }
 
     fn settings_hits(&self) -> (Vec<(crate::canvas::Rect, Hit)>, f32) {
-        self.painter.measure(|c| settings::draw(c, &self.settings_state()))
+        self.painter().map(|p| p.measure(|c| settings::draw(c, &self.settings_state()))).unwrap_or_default()
     }
 
     fn open_settings(&mut self) {
@@ -696,7 +725,7 @@ impl App {
         }
         self.settings_drawn = (self.dark(), self.blocked);
         let (hits, height) = self.settings_hits();
-        self.settings_focus = self.settings_focus.map(|f| f.min(hits.len() - 1));
+        self.settings_focus = self.settings_focus.map(|f| f.min(hits.len().saturating_sub(1)));
         unsafe {
             let dpi = GetDpiForWindow(self.settings).max(96);
             let px = |v: f32| (v * dpi as f32 / 96.0).round() as i32;
@@ -716,7 +745,8 @@ impl App {
         unsafe {
             let _ = GetClientRect(self.settings, &mut r);
             let scale = GetDpiForWindow(self.settings).max(96) as f32 / 96.0;
-            let drawn = self.painter.paint(r.right, r.bottom, scale, |c| {
+            let Some(painter) = self.painter() else { return };
+            let drawn = painter.paint(r.right, r.bottom, scale, |c| {
                 settings::draw(c, &self.settings_state());
             });
             if let Ok(b) = drawn {
@@ -771,6 +801,9 @@ impl App {
 
     fn settings_key(&mut self, key: VIRTUAL_KEY, back: bool) {
         let hits = self.settings_hits().0;
+        if hits.is_empty() {
+            return;
+        }
         match key {
             VK_TAB => {
                 self.settings_focus = Some(match (self.settings_focus, back) {
@@ -869,7 +902,7 @@ impl App {
             let bitmap = if same_look {
                 None
             } else {
-                view::widget(&self.painter, &self.view(), height, self.scale(), dark, self.hover).ok()
+                self.painter().and_then(|p| view::widget(&p, &self.view(), height, self.scale(), dark, self.hover).ok())
             };
             let Some(width) = bitmap.as_ref().map(|b| b.width).or(self.drawn.as_ref().map(|d| d.0.right - d.0.left)) else {
                 return;
@@ -954,7 +987,7 @@ impl App {
     fn draw_popup(&mut self) {
         let scale = self.scale();
         let dark = self.dark();
-        let Ok(b) = view::popup(&self.painter, &self.view(), scale, dark) else { return };
+        let Some(b) = self.painter().and_then(|p| view::popup(&p, &self.view(), scale, dark).ok()) else { return };
         let (bar, widget) = (rect_of(self.taskbar), rect_of(self.widget));
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let screen = unsafe {
