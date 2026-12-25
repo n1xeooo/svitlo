@@ -23,6 +23,7 @@ pub enum Hit {
     Place,
     Language(Lang),
     Refresh(bool),
+    Autostart,
     Theme(Theme),
     Enabled,
     Emergency,
@@ -71,7 +72,7 @@ pub fn apply(c: &mut Config, hit: Hit) {
         Hit::BeforeOn => n.before_on.enabled ^= true,
         Hit::OffMinutes(up) => n.before_off.minutes = step(n.before_off.minutes, up),
         Hit::OnMinutes(up) => n.before_on.minutes = step(n.before_on.minutes, up),
-        Hit::Place | Hit::Test | Hit::WindowsSettings | Hit::CheckUpdates => {}
+        Hit::Place | Hit::Autostart | Hit::Test | Hit::WindowsSettings | Hit::CheckUpdates => {}
     }
 }
 
@@ -81,6 +82,7 @@ pub struct State<'a> {
     /// Notifications of this program are switched off in Windows.
     pub blocked: bool,
     pub update: Update,
+    pub autostart: bool,
     /// Index into the returned areas, when the keyboard is used.
     pub focus: Option<usize>,
 }
@@ -144,12 +146,6 @@ pub fn draw(c: &Canvas, s: &State) -> (Vec<(Rect, Hit)>, f32) {
     let themes = [(Theme::Auto, t.theme_auto), (Theme::Light, t.theme_light), (Theme::Dark, t.theme_dark)]
         .map(|(theme, name)| (Hit::Theme(theme), name, s.config.theme == theme));
     y = segments(t.theme, y, themes, &mut hits) + 4.0;
-    c.text(t.refresh_every, left, y, Font(13.0, true), pal.text);
-    stepper(right - STEPPER, y, s.config.refresh_minutes, true, Hit::Refresh, &mut hits);
-    y += 40.0;
-
-    c.text(t.notifications, left, y, Font(13.0, true), pal.text);
-    y += 27.0;
     let switch = |y: f32, on: bool, active: bool| {
         let r = Rect::new(right - 38.0, y - 10.0, 38.0, 20.0);
         let track = match (on, active) {
@@ -164,6 +160,16 @@ pub fn draw(c: &Canvas, s: &State) -> (Vec<(Rect, Hit)>, f32) {
     };
     let row = |y: f32| Rect::new(left, y - 15.0, right - left, 30.0);
 
+    c.text(t.refresh_every, left, y, Font(13.0, true), pal.text);
+    stepper(right - STEPPER, y, s.config.refresh_minutes, true, Hit::Refresh, &mut hits);
+    y += 36.0;
+    c.text(t.autostart, left, y, Font(13.0, true), pal.text);
+    switch(y, s.autostart, true);
+    hits.push((row(y), Hit::Autostart));
+    y += 42.0;
+
+    c.text(t.notifications, left, y, Font(13.0, true), pal.text);
+    y += 27.0;
     c.text(t.notify_enabled, left, y, TEXT, pal.text);
     switch(y, n.enabled, true);
     hits.push((row(y), Hit::Enabled));
@@ -233,7 +239,7 @@ mod tests {
 
     fn hits(c: &Config) -> Vec<Hit> {
         let p = Painter::new().unwrap();
-        let s = State { config: c, dark: false, blocked: false, update: Update::NotAsked, focus: None };
+        let s = State { config: c, dark: false, blocked: false, update: Update::NotAsked, autostart: true, focus: None };
         p.measure(|cv| draw(cv, &s)).0.into_iter().map(|h| h.1).collect()
     }
 

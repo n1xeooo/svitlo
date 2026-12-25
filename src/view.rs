@@ -406,7 +406,7 @@ mod tests {
             c.notifications.enabled = enabled;
             c.notifications.before_on.enabled = false;
             c.notifications.before_off.minutes = 90;
-            let s = State { config: &c, dark: theme == Theme::Dark, blocked, update: if blocked { Update::Latest } else { Update::Checking }, focus };
+            let s = State { config: &c, dark: theme == Theme::Dark, blocked, update: if blocked { Update::Latest } else { Update::Checking }, autostart: !blocked, focus };
             let h = p.measure(|cv| draw(cv, &s)).1;
             save(&p.paint(WIDTH as i32, h as i32, 1.0, |cv| draw(cv, &s)).unwrap(), &dir.join(format!("{name}.bmp")), 0);
         }

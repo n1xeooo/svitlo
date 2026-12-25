@@ -86,6 +86,7 @@ struct App {
     held: Option<Hit>,
     /// What the settings window shows besides the config: dark theme, blocked in Windows.
     settings_drawn: (bool, bool),
+    autostart: bool,
     /// The change the user was already notified about.
     told: Option<i64>,
     toasts: Sender<toast::Job>,
@@ -282,6 +283,7 @@ pub fn run(after_update: bool) {
                 unsaved: false,
                 held: None,
                 settings_drawn: (false, false),
+                autostart: false,
                 told: None,
                 toasts,
                 new_version: false,
@@ -516,16 +518,36 @@ fn blit(hwnd: HWND, bmp: &Bitmap, at: Option<POINT>, alpha: u8) {
     }
 }
 
+/// The command that starts this very file.
+fn run_command() -> Option<String> {
+    std::env::current_exe().ok().map(|exe| format!("\"{}\"", exe.display()))
+}
+
+/// False also when Windows starts another copy: turning it on switches to this one.
 fn autostart() -> bool {
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME, RRF_RT_REG_SZ, None, None, None).is_ok() }
+    let mut text = [0u16; 1024];
+    let mut len = size_of_val(&text) as u32;
+    let found = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            RUN_NAME,
+            RRF_RT_REG_SZ,
+            None,
+            Some(text.as_mut_ptr().cast()),
+            Some(&mut len),
+        )
+    };
+    let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    found.is_ok() && run_command().is_some_and(|c| c.eq_ignore_ascii_case(&String::from_utf16_lossy(&text[..end])))
 }
 
 fn set_autostart(on: bool) {
     unsafe {
         if !on {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME);
-        } else if let Ok(exe) = std::env::current_exe() {
-            let value: Vec<u16> = format!("\"{}\"\0", exe.display()).encode_utf16().collect();
+        } else if let Some(command) = run_command() {
+            let value: Vec<u16> = command.encode_utf16().chain([0]).collect();
             let bytes = (value.len() * 2) as u32;
             let _ = RegSetKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_NAME, REG_SZ.0, Some(value.as_ptr().cast()), bytes);
         }
@@ -675,7 +697,7 @@ impl App {
 
     fn settings_state(&self) -> settings::State<'_> {
         let (dark, blocked) = self.settings_drawn;
-        settings::State { config: &self.config, dark, blocked, update: self.update, focus: self.settings_focus }
+        settings::State { config: &self.config, dark, blocked, update: self.update, autostart: self.autostart, focus: self.settings_focus }
     }
 
     fn settings_hits(&self) -> (Vec<(crate::canvas::Rect, Hit)>, f32) {
@@ -723,6 +745,7 @@ impl App {
         if !self.settings_open() {
             return;
         }
+        self.autostart = autostart();
         self.settings_drawn = (self.dark(), self.blocked);
         let (hits, height) = self.settings_hits();
         self.settings_focus = self.settings_focus.map(|f| f.min(hits.len().saturating_sub(1)));
@@ -829,6 +852,7 @@ impl App {
             Some(Hit::Place) => unsafe {
                 let _ = PostMessageW(Some(self.main), MSG_PLACES, WPARAM(0), LPARAM(0));
             },
+            Some(Hit::Autostart) => set_autostart(!self.autostart),
             Some(Hit::CheckUpdates) => {
                 // If a new version is already in place, the next tick restarts into it.
                 self.update = settings::Update::Checking;
@@ -1040,7 +1064,6 @@ impl App {
 enum Action {
     Settings,
     Refresh,
-    Autostart(bool),
     Quit,
 }
 
@@ -1072,7 +1095,6 @@ fn show_menu() {
         match picked.checked_sub(1).and_then(|i| actions.into_iter().nth(i)) {
             Some(Action::Settings) => a.open_settings(),
             Some(Action::Refresh) => a.refresh(),
-            Some(Action::Autostart(on)) => set_autostart(on),
             Some(Action::Quit) => unsafe {
                 let _ = DestroyWindow(a.widget);
                 PostQuitMessage(0);
@@ -1155,8 +1177,6 @@ fn build_menu(a: &App) -> (HMENU, Vec<Action>) {
         item(menu, MF_STRING, Action::Settings, s.menu_settings);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         item(menu, if a.may_refresh() { MF_STRING } else { MF_GRAYED }, Action::Refresh, s.menu_refresh);
-        let on = autostart();
-        item(menu, if on { MF_CHECKED } else { MF_UNCHECKED }, Action::Autostart(!on), s.menu_autostart);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         item(menu, MF_STRING, Action::Quit, s.menu_exit);
         (menu, actions)
