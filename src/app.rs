@@ -71,7 +71,7 @@ struct App {
     /// UTC seconds of the last request to the server.
     requested: i64,
     last_ask: Instant,
-    /// What the widget shows now: rectangle, text, dark theme, hover, dot state.
+    /// What the widget shows now: rectangle, both lines of text, dark theme, hover, dot state.
     drawn: Option<(RECT, String, bool, bool, Status)>,
     hover: bool,
     menu_open: bool,
@@ -893,7 +893,8 @@ impl App {
             let tray_left = FindWindowExW(Some(taskbar), None, w!("TrayNotifyWnd"), None)
                 .map_or(bar.right - 200, |t| rect_of(t).left);
             let dark = !light_theme(w!("SystemUsesLightTheme"));
-            let (text, status) = (self.view().widget_text(), self.view().status());
+            let view = self.view();
+            let (text, status) = (view.widget_text() + "\n" + &view.widget_note(), view.status());
 
             let same_look = self
                 .drawn

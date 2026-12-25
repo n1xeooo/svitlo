@@ -81,6 +81,16 @@ impl View<'_> {
         }
     }
 
+    /// The second line on a normal taskbar: "до 09:00".
+    pub fn widget_note(&self) -> String {
+        match self.status() {
+            Status::Unknown => self.lang.strings().no_data.into(),
+            Status::Known { until, known, .. } => {
+                format!("{} {}", self.lang.strings().until, time::hhmm(until, !known))
+            }
+        }
+    }
+
     fn dot(&self) -> Color {
         match self.status() {
             Status::Unknown => GREY,
@@ -90,28 +100,43 @@ impl View<'_> {
     }
 }
 
+/// Taskbars at least this tall get two lines. In Windows 11 the small one is 32
+/// logical pixels and the normal one 48.
+const TWO_LINES: f32 = 42.0;
+
 /// `height` is the taskbar height in physical pixels; the width follows the text.
+/// A small taskbar gets one line, a normal one two, like the system clock.
 pub fn widget(p: &Painter, v: &View, height: i32, scale: f32, dark: bool, hover: bool) -> windows::core::Result<Bitmap> {
-    const FONT: Font = Font(12.0, false);
-    const LEFT: f32 = 8.0;
-    const DOT: f32 = 12.0;
-    const GAP: f32 = 6.0;
-    let text = v.widget_text();
-    let w = LEFT + DOT + GAP + p.measure(|c| c.text_width(&text, FONT)) + LEFT;
     let h = height as f32 / scale;
+    let tall = h >= TWO_LINES;
+    let (font, note_font) = (Font(if tall { 13.0 } else { 12.0 }, tall), Font(12.0, false));
+    let (pad, dot, gap) = if tall { (10.0, 16.0, 9.0) } else { (8.0, 12.0, 6.0) };
+    let (text, note) = (v.widget_text(), v.widget_note());
+    let text_w = p.measure(|c| {
+        let w = c.text_width(&text, font);
+        if tall { w.max(c.text_width(&note, note_font)) } else { w }
+    });
+    let w = pad + dot + gap + text_w + pad;
     p.paint((w * scale).ceil() as i32, height, scale, |c| {
         // Fully transparent pixels do not receive the mouse, so keep a trace of alpha.
         c.round_rect(Rect::new(-9.0, -9.0, w + 18.0, h + 18.0), 0.0, Color(0x808080, 0.006));
         if hover {
             let fill = if dark { Color(0xFFFFFF, 0.10) } else { Color(0xFFFFFF, 0.70) };
-            c.round_rect(Rect::new(0.0, 2.0, w, h - 4.0), 4.0, fill);
+            let inset = if tall { 4.0 } else { 2.0 };
+            c.round_rect(Rect::new(0.0, inset, w, h - 2.0 * inset), 4.0, fill);
         }
-        let (x, y) = (LEFT + DOT / 2.0, h / 2.0);
+        let (x, y) = (pad + dot / 2.0, h / 2.0);
         // A darker rim keeps the yellow visible on a light taskbar.
-        c.circle(x, y, DOT / 2.0, if dark { v.dot() } else { Color(0x000000, 0.35) });
-        c.circle(x, y, DOT / 2.0 - if dark { 0.0 } else { 0.75 }, v.dot());
+        c.circle(x, y, dot / 2.0, if dark { v.dot() } else { Color(0x000000, 0.35) });
+        c.circle(x, y, dot / 2.0 - if dark { 0.0 } else { 0.75 }, v.dot());
         let ink = if dark { rgb(0xFFFFFF) } else { rgb(0x1B1B1B) };
-        c.text(&text, LEFT + DOT + GAP, y - 0.5, FONT, ink);
+        let left = pad + dot + gap;
+        if tall {
+            c.text(&text, left, y - 8.5, font, ink);
+            c.text(&note, left, y + 7.5, note_font, Color(ink.0, 0.75));
+        } else {
+            c.text(&text, left, y - 0.5, font, ink);
+        }
     })
 }
 
@@ -290,6 +315,30 @@ mod tests {
         assert_eq!(view(Lang::Uk, &t, Some(&e), at(0, 12, 0)).widget_text(), "! > 36 год");
     }
 
+    #[test]
+    fn widget_notes() {
+        let t = Target::default();
+        let s = sample(REAL, "null", false);
+        assert_eq!(view(Lang::Uk, &t, Some(&s), at(0, 0, 36)).widget_note(), "до 09:00");
+        assert_eq!(view(Lang::En, &t, Some(&s), at(0, 23, 0)).widget_note(), "until 24:00");
+        assert_eq!(view(Lang::Ru, &t, None, at(0, 0, 0)).widget_note(), "Нет данных");
+    }
+
+    #[test]
+    fn widget_fits_the_taskbar() {
+        let (p, t) = (Painter::new().unwrap(), Target::default());
+        let s = sample(REAL, "null", false);
+        let v = view(Lang::Uk, &t, Some(&s), at(0, 0, 36));
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for logical in [32.0, 48.0] {
+                let h = (logical * scale) as i32;
+                let b = widget(&p, &v, h, scale, false, false).unwrap();
+                assert_eq!(b.height, h);
+                assert!((b.width as f32 / scale) < 130.0, "{} at {scale}", b.width);
+            }
+        }
+    }
+
     /// Writes pictures of every state to %SVITLO_PREVIEW% for a look by eye.
     #[test]
     #[ignore]
@@ -321,6 +370,9 @@ mod tests {
             let h = (32.0 * scale) as i32;
             save(&widget(&p, &v, h, scale, dark, false).unwrap(), &dir.join(format!("{name}-bar.bmp")), back);
             save(&widget(&p, &v, h, scale, dark, true).unwrap(), &dir.join(format!("{name}-hover.bmp")), back);
+            let h = (48.0 * scale) as i32;
+            save(&widget(&p, &v, h, scale, dark, false).unwrap(), &dir.join(format!("{name}-tall.bmp")), back);
+            save(&widget(&p, &v, h, scale, dark, true).unwrap(), &dir.join(format!("{name}-tallhover.bmp")), back);
         }
     }
 
