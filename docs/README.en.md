@@ -22,10 +22,13 @@ An indicator on the Windows 10/11 taskbar that shows how long is left until the 
 | `!` before the time | emergency outages, the schedule may not apply |
 | grey dot | no data |
 
+A normal-size taskbar also shows a second line with the time of the change, such as “until 09:00”.
+
 ## Settings
 
 - queue, language, theme (same as Windows, light, dark);
-- schedule refresh interval: from 3 to 60 minutes;
+- schedule refresh interval: from 3 to 60 minutes, 5 by default;
+- start with Windows;
 - notifications a chosen time before the power goes off or on, and about emergency outages: all together or one by one;
 - update check. The app also checks every 2 minutes by itself and installs updates.
 
