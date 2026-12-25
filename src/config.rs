@@ -80,7 +80,7 @@ impl Default for Config {
             api_key: String::new(),
             language: Lang::Uk,
             theme: Theme::Auto,
-            refresh_minutes: 3,
+            refresh_minutes: 5,
             notifications: Notifications::default(),
             target: Target::default(),
         }
@@ -175,7 +175,7 @@ mod tests {
         let old = r#"{"api_key":"k","language":"ru","region":"lviv","operator":"o","queue":"1.2"}"#;
         let c: Config = serde_json::from_str(old).unwrap();
         assert_eq!((c.api_key.as_str(), c.language, c.target.queue.as_str()), ("k", Lang::Ru, "1.2"));
-        assert_eq!((c.theme, c.refresh_minutes, c.notifications.clone()), (Theme::Auto, 3, Notifications::default()));
+        assert_eq!((c.theme, c.refresh_minutes, c.notifications.clone()), (Theme::Auto, 5, Notifications::default()));
         let again: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!((again.target, again.notifications), (c.target, c.notifications));
     }
