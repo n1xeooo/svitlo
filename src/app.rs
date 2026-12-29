@@ -150,7 +150,7 @@ fn wait_left(now: i64, requested: i64, interval: i64, last: Option<api::Error>, 
 }
 
 /// The only place that asks the server for the schedule.
-fn fetch_loop(main: isize, key: String, mut cache: Cache, interval: Duration, wake: Receiver<Wake>) {
+fn fetch_loop(main: isize, mut cache: Cache, interval: Duration, wake: Receiver<Wake>) {
     let mut interval = interval.as_secs() as i64;
     let mut last = None;
     let mut asked = true;
@@ -171,7 +171,7 @@ fn fetch_loop(main: isize, key: String, mut cache: Cache, interval: Duration, wa
         // Written down first: a restart in the middle must not get around the limit.
         cache.requested = time::utc_now();
         cache.save();
-        let result = api::region(&key).and_then(|body| {
+        let result = api::region().and_then(|body| {
             let region = Region::parse(&body).map_err(|_| api::Error::Server)?;
             cache.body = body;
             cache.save();
@@ -260,7 +260,7 @@ pub fn run(after_update: bool) {
         let region = Region::parse(&cache.body).ok();
         let requested = cache.requested;
         let interval = config.interval();
-        let (key, handle) = (config.key().to_string(), main.0 as isize);
+        let handle = main.0 as isize;
         APP.with(|a| {
             *a.borrow_mut() = Some(App {
                 main,
@@ -298,7 +298,7 @@ pub fn run(after_update: bool) {
                 answered: false,
             })
         });
-        std::thread::spawn(move || fetch_loop(handle, key, cache, interval, wake));
+        std::thread::spawn(move || fetch_loop(handle, cache, interval, wake));
         with_app(|a| {
             if after_update && a.config.notifications.enabled {
                 a.notify(Event::Updated);

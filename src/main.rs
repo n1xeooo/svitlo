@@ -8,6 +8,7 @@ mod http;
 mod i18n;
 mod model;
 mod notify;
+mod poe;
 mod settings;
 mod time;
 mod toast;

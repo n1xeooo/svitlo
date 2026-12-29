@@ -1,4 +1,4 @@
-//! `svitlo.json` next to the program: API key, chosen queue, language.
+//! `svitlo.json` next to the program: chosen queue, language.
 
 use crate::i18n::Lang;
 use serde::{Deserialize, Serialize};
@@ -53,9 +53,6 @@ impl Default for Notifications {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Only for using a key other than the built-in one.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub api_key: String,
     pub language: Lang,
     pub theme: Theme,
     /// How often the schedule is checked, in minutes.
@@ -77,7 +74,6 @@ impl Default for Target {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            api_key: String::new(),
             language: Lang::Uk,
             theme: Theme::Auto,
             refresh_minutes: 5,
@@ -126,14 +122,6 @@ impl Config {
         }
     }
 
-    /// Release builds carry the shared key; it comes from the build environment, not the source.
-    pub fn key(&self) -> &str {
-        match self.api_key.trim() {
-            "" => option_env!("SVITLO_API_KEY").unwrap_or("").trim(),
-            own => own,
-        }
-    }
-
     pub fn interval(&self) -> Duration {
         Duration::from_secs(self.refresh_minutes.clamp(MIN_MINUTES, 1440) as u64 * 60)
     }
@@ -170,7 +158,7 @@ mod tests {
     fn settings_from_the_first_version_still_load() {
         let old = r#"{"api_key":"k","language":"ru","region":"lviv","operator":"o","queue":"1.2"}"#;
         let c: Config = serde_json::from_str(old).unwrap();
-        assert_eq!((c.api_key.as_str(), c.language, c.target.queue.as_str()), ("k", Lang::Ru, "1.2"));
+        assert_eq!((c.language, c.target.queue.as_str()), (Lang::Ru, "1.2"));
         assert_eq!((c.theme, c.refresh_minutes, c.notifications.clone()), (Theme::Auto, 5, Notifications::default()));
         let again: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!((again.target, again.notifications), (c.target, c.notifications));

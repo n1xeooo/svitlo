@@ -32,10 +32,10 @@ pub fn emergency(n: &Notifications, before: Option<&Schedule>, after: &Schedule)
     if !n.enabled || !n.emergency {
         return None;
     }
-    match (before.is_some_and(|s| s.emergency), after.emergency) {
-        (false, true) => Some(Event::EmergencyStarted),
-        (true, false) => Some(Event::EmergencyEnded),
-        _ => None,
+    match (before.and_then(|s| s.emergency), after.emergency) {
+        (Some(false) | None, Some(true)) => Some(Event::EmergencyStarted),
+        (Some(true), Some(false)) => Some(Event::EmergencyEnded),
+        _ => None, // no change, or the source does not tell
     }
 }
 
@@ -103,5 +103,9 @@ mod tests {
         assert_eq!(emergency(&n, Some(&calm), &bad), Some(Event::EmergencyStarted));
         assert_eq!(emergency(&n, Some(&bad), &bad), None);
         assert_eq!(emergency(&n, Some(&bad), &calm), Some(Event::EmergencyEnded));
+        // A source that says nothing about emergencies does not end one.
+        let silent = Schedule { emergency: None, ..calm.clone() };
+        assert_eq!(emergency(&n, Some(&bad), &silent), None);
+        assert_eq!(emergency(&n, Some(&calm), &silent), None);
     }
 }

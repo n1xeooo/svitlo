@@ -75,7 +75,7 @@ impl View<'_> {
             Status::Unknown => "—".into(),
             Status::Known { until, known, .. } => {
                 let more = if known { "" } else { "> " };
-                let alert = if self.schedule.is_some_and(|s| s.emergency) { "! " } else { "" };
+                let alert = if self.schedule.is_some_and(|s| s.emergency == Some(true)) { "! " } else { "" };
                 format!("{alert}{more}{}", self.left(until))
             }
         }
@@ -201,7 +201,7 @@ fn card(c: &Canvas, v: &View, dark: bool, height: f32) -> f32 {
             c.text(&head, left, y + 5.0, Font(11.0, true), pal.text);
             y = bar(c, &pal, sch, day + 1, (left, right), y + 15.0);
         }
-        if sch.emergency {
+        if sch.emergency == Some(true) {
             c.text(s.emergency, left, y + 5.0, Font(11.0, true), pal.warn);
             y += 17.0;
         }
@@ -220,8 +220,8 @@ fn card(c: &Canvas, v: &View, dark: bool, height: f32) -> f32 {
     if let Some(e) = v.error {
         let msg = match e {
             api::Error::Offline => s.offline,
-            api::Error::BadKey => s.bad_key,
             api::Error::QueueGone => s.queue_gone,
+            api::Error::NotPublished => s.not_published,
             api::Error::RateLimit => s.rate_limit,
             api::Error::Server => s.server,
         };
@@ -355,14 +355,14 @@ mod tests {
         let mut offline = view(Lang::Ru, &t, Some(&real), at(0, 23, 30));
         offline.error = Some(api::Error::Offline);
         let mut bad = view(Lang::Uk, &t, None, at(0, 1, 0));
-        bad.error = Some(api::Error::BadKey);
+        bad.error = Some(api::Error::Server);
         let cases = [
             ("uk-on", view(Lang::Uk, &t, Some(&real), at(0, 0, 36)), false, 1.0),
             ("uk-on-dark", view(Lang::Uk, &t, Some(&real), at(0, 12, 10)), true, 1.0),
             ("ru-off", view(Lang::Ru, &t, Some(&real), at(0, 16, 5)), false, 1.0),
             ("en-dense", view(Lang::En, &t, Some(&dense), at(0, 23, 50)), true, 1.5),
             ("ru-offline", offline, false, 1.0),
-            ("uk-badkey", bad, false, 1.0),
+            ("uk-nodata", bad, false, 1.0),
         ];
         for (name, v, dark, scale) in cases {
             let back = if dark { 0x1C1C1C } else { 0xE4EAF3 };

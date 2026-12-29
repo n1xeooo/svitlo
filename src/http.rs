@@ -1,4 +1,4 @@
-//! One HTTPS GET over WinHTTP, with the system's TLS and proxy settings.
+//! HTTPS requests over WinHTTP, with the system's TLS and proxy settings.
 
 use std::ffi::c_void;
 use windows::Win32::Networking::WinHttp::*;
@@ -30,9 +30,19 @@ impl Drop for Handle {
     }
 }
 
-/// Returns the status code and the body. With `bearer`, redirects are not followed,
-/// so that the key never reaches another host.
-pub fn get(host: &str, path: &str, bearer: Option<&str>) -> Result<(u32, Vec<u8>), Offline> {
+/// The status code and the body.
+type Answer = Result<(u32, Vec<u8>), Offline>;
+
+pub fn get(host: &str, path: &str) -> Answer {
+    request(host, path, None)
+}
+
+/// Sends an already encoded form.
+pub fn post(host: &str, path: &str, form: &str) -> Answer {
+    request(host, path, Some(form))
+}
+
+fn request(host: &str, path: &str, form: Option<&str>) -> Answer {
     unsafe {
         let session = Handle::new(WinHttpOpen(
             w!("Svitlo"),
@@ -47,21 +57,18 @@ pub fn get(host: &str, path: &str, bearer: Option<&str>) -> Result<(u32, Vec<u8>
         let conn = Handle::new(WinHttpConnect(session.0, &HSTRING::from(host), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
         let req = Handle::new(WinHttpOpenRequest(
             conn.0,
-            w!("GET"),
+            if form.is_some() { w!("POST") } else { w!("GET") },
             &HSTRING::from(path),
             PCWSTR::null(),
             PCWSTR::null(),
             std::ptr::null(),
             WINHTTP_FLAG_SECURE,
         ))?;
-        let mut headers = "Accept: */*".to_string();
-        if let Some(key) = bearer {
-            let no_redirect = WINHTTP_DISABLE_REDIRECTS.to_ne_bytes();
-            WinHttpSetOption(Some(req.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&no_redirect))?;
-            headers += &format!("\r\nAuthorization: Bearer {key}");
-        }
-        let headers: Vec<u16> = headers.encode_utf16().collect();
-        WinHttpSendRequest(req.0, Some(&headers), None, 0, 0, 0)?;
+        let kind = if form.is_some() { "\r\nContent-Type: application/x-www-form-urlencoded" } else { "" };
+        let headers: Vec<u16> = format!("Accept: */*{kind}").encode_utf16().collect();
+        let form = form.unwrap_or("");
+        let (data, len) = ((!form.is_empty()).then_some(form.as_ptr().cast()), form.len() as u32);
+        WinHttpSendRequest(req.0, Some(&headers), data, len, len, 0)?;
         WinHttpReceiveResponse(req.0, std::ptr::null_mut())?;
 
         let (mut status, mut len) = (0u32, 4u32);

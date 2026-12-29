@@ -10,7 +10,6 @@ jobs:
     env:
       RUSTFLAGS: -C target-feature=+crt-static
       GH_TOKEN: ${{ github.token }}
-      SVITLO_API_KEY: ${{ secrets.SVITLO_API_KEY }}
     defaults:
       run:
         shell: pwsh
@@ -24,8 +23,6 @@ jobs:
           "VERSION=$v" >> $env:GITHUB_ENV
           $name = if ($p.metadata.name) { $p.metadata.name } else { $v }
           "NAME=$name" >> $env:GITHUB_ENV
-      - name: API key is set
-        run: if (-not $env:SVITLO_API_KEY) { throw "add the SVITLO_API_KEY secret" }
       - run: cargo test --release --locked -- --show-output
       - run: cargo build --release --locked
       - name: Publish

@@ -80,7 +80,7 @@ pub enum Outcome {
 
 /// `bad` remembers a release that failed, so it is not downloaded again and again.
 fn try_update(exe: &Path, bad: &mut String) -> Option<Outcome> {
-    let (200, body) = http::get(HOST, &format!("{RELEASES}/latest/download/version.json"), None).ok()? else {
+    let (200, body) = http::get(HOST, &format!("{RELEASES}/latest/download/version.json")).ok()? else {
         return None;
     };
     let latest: Latest = serde_json::from_slice(&body).ok()?;
@@ -90,7 +90,7 @@ fn try_update(exe: &Path, bad: &mut String) -> Option<Outcome> {
     if *bad == latest.sha256 {
         return None;
     }
-    let (200, file) = http::get(HOST, &format!("{RELEASES}/download/v{}/Svitlo.exe", latest.version), None).ok()? else {
+    let (200, file) = http::get(HOST, &format!("{RELEASES}/download/v{}/Svitlo.exe", latest.version)).ok()? else {
         return None;
     };
     if !sha256(&file)?.eq_ignore_ascii_case(&latest.sha256) {
@@ -173,11 +173,11 @@ mod tests {
     #[test]
     #[ignore]
     fn latest_release_is_sound() {
-        let (status, body) = http::get(HOST, &format!("{RELEASES}/latest/download/version.json"), None).unwrap();
+        let (status, body) = http::get(HOST, &format!("{RELEASES}/latest/download/version.json")).unwrap();
         println!("version.json: {status}, {} bytes", body.len());
         let latest: Latest = serde_json::from_slice(&body).unwrap();
         let path = format!("{RELEASES}/download/v{}/Svitlo.exe", latest.version);
-        let (status, file) = http::get(HOST, &path, None).unwrap();
+        let (status, file) = http::get(HOST, &path).unwrap();
         println!("Svitlo.exe {}: {status}, {} bytes", latest.version, file.len());
         assert_eq!(sha256(&file).unwrap(), latest.sha256);
         let exe = std::env::temp_dir().join("svitlo-release-check.exe");

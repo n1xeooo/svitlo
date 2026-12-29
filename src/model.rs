@@ -29,8 +29,8 @@ pub struct Operator {
     pub kind: String,
     #[serde(default)]
     updated_at: Option<String>,
-    #[serde(default)]
-    has_emergency: bool,
+    /// Missing when the source does not tell.
+    has_emergency: Option<bool>,
     pub queues: Vec<Queue>,
 }
 
@@ -54,6 +54,10 @@ impl Region {
         Ok(region)
     }
 
+    pub fn is_for(&self, day: i64) -> bool {
+        parse_day(&self.today_date_iso) == Some(day)
+    }
+
     /// `None` if there is no such queue.
     pub fn schedule(&self, t: &Target) -> Option<Schedule> {
         let op = self.operators.iter().find(|o| o.key == t.operator)?;
@@ -69,7 +73,8 @@ pub struct Schedule {
     pub days: i64,
     /// Outages, sorted; one that runs over midnight is a single entry.
     pub off: Vec<(i64, i64)>,
-    pub emergency: bool,
+    /// `None` if the source does not tell.
+    pub emergency: Option<bool>,
     pub updated: String,
 }
 

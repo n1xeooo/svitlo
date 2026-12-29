@@ -41,6 +41,6 @@ cargo test
 cargo build --release
 ```
 
-Нужен Rust и `windres` (MinGW) или Windows SDK. Ключ API берётся при сборке из переменной `SVITLO_API_KEY`.
+Нужен Rust и `windres` (MinGW) или Windows SDK.
 
 Новый выпуск: измените `version` в `Cargo.toml`, сделайте коммит и тег `v<версия>`, отправьте оба. GitHub Actions соберёт и опубликует программу.
