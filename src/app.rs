@@ -711,7 +711,7 @@ impl App {
             }
             Event::EmergencyStarted => ("emergency", s.emergency_started.into(), s.emergency_started_body.into()),
             Event::EmergencyEnded => ("emergency", s.emergency_ended.into(), s.emergency_ended_body.into()),
-            Event::Updated => ("update", s.updated_title.into(), format!("{} {}", s.version, update::VERSION)),
+            Event::Updated => ("update", s.updated_title.into(), format!("{} {}", s.version, update::NAME)),
             Event::Test => ("test", s.test_title.into(), s.test_body.into()),
         };
         let _ = self.toasts.send(toast::Job::Show { tag, title, body });

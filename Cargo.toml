@@ -1,11 +1,16 @@
 [package]
 name = "svitlo"
-version = "1.2.2"
+version = "1.2.3"
 edition = "2024"
 description = "Taskbar indicator for scheduled power outages"
 build = "build.rs"
 repository = "https://github.com/n1xeooo/svitlo"
 publish = false
+
+# What people see instead of `version`, which updates compare and so must be
+# three numbers that only grow. Delete this section if both are the same.
+[package.metadata]
+name = "1.2.2a"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

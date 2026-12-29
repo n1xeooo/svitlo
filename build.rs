@@ -13,7 +13,19 @@ const MANIFEST: &str = r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" man
   </requestedPrivileges></security></trustInfo>
 </assembly>"#;
 
+/// `name` from [package.metadata], or the version itself.
+fn shown_version() -> String {
+    let manifest = std::fs::read_to_string("Cargo.toml").unwrap();
+    let metadata = manifest.split("[package.metadata]").nth(1).unwrap_or("");
+    let section = metadata.split("\n[").next().unwrap_or("");
+    let name = section.lines().find_map(|l| l.strip_prefix("name = ")).map(|v| v.trim().trim_matches('"'));
+    name.map_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap(), str::to_string)
+}
+
 fn main() {
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    let shown = shown_version();
+    println!("cargo:rustc-env=SVITLO_NAME={shown}");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=assets/svitlo.ico");
     winresource::WindowsResource::new()
@@ -21,6 +33,8 @@ fn main() {
         .set_manifest(MANIFEST)
         .set("FileDescription", "Svitlo")
         .set("ProductName", "Svitlo")
+        .set("FileVersion", &shown)
+        .set("ProductVersion", &shown)
         .compile()
         .expect("embedding the icon and manifest failed");
 

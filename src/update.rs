@@ -13,7 +13,10 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Compared with the releases: numbers only.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Shown to people, such as "1.2.2a". See `name` in Cargo.toml.
+pub const NAME: &str = env!("SVITLO_NAME");
 /// Passed to the new version by the old one.
 pub const AFTER_UPDATE: &str = "--updated";
 /// Start, check that drawing works, exit.

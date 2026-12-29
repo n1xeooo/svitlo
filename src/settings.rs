@@ -223,7 +223,7 @@ pub fn draw(c: &Canvas, s: &State) -> (Vec<(Rect, Hit)>, f32) {
         Update::Latest => format!(" · {}", t.update_latest),
         Update::Failed => format!(" · {}", t.update_failed),
     };
-    c.text(&format!("{} {}{status}", t.version, crate::update::VERSION), left, y, Font(12.0, false), pal.dim);
+    c.text(&format!("{} {}{status}", t.version, crate::update::NAME), left, y, Font(12.0, false), pal.dim);
     y -= 6.0;
 
     if let Some((r, _)) = s.focus.and_then(|i| hits.get(i)) {

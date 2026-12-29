@@ -18,9 +18,12 @@ jobs:
       - uses: actions/checkout@v5
       - name: Tag matches Cargo.toml
         run: |
-          $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          $p = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0]
+          $v = $p.version
           if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "tag $env:GITHUB_REF_NAME, Cargo.toml $v" }
           "VERSION=$v" >> $env:GITHUB_ENV
+          $name = if ($p.metadata.name) { $p.metadata.name } else { $v }
+          "NAME=$name" >> $env:GITHUB_ENV
       - name: API key is set
         run: if (-not $env:SVITLO_API_KEY) { throw "add the SVITLO_API_KEY secret" }
       - run: cargo test --release --locked -- --show-output
@@ -32,4 +35,4 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "self-test failed" }
           $hash = (Get-FileHash Svitlo.exe -Algorithm SHA256).Hash.ToLower()
           @{ version = $env:VERSION; sha256 = $hash } | ConvertTo-Json | Set-Content version.json
-          gh release create $env:GITHUB_REF_NAME Svitlo.exe version.json --title "Svitlo $env:VERSION" --generate-notes
+          gh release create $env:GITHUB_REF_NAME Svitlo.exe version.json --title "Svitlo $env:NAME" --generate-notes
