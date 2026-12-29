@@ -34,15 +34,20 @@ impl Drop for Handle {
 type Answer = Result<(u32, Vec<u8>), Offline>;
 
 pub fn get(host: &str, path: &str) -> Answer {
-    request(host, path, None)
+    request(host, path, None, None)
+}
+
+/// Redirects are not followed here, so that the key never reaches another host.
+pub fn get_with_key(host: &str, path: &str, key: &str) -> Answer {
+    request(host, path, None, Some(key))
 }
 
 /// Sends an already encoded form.
 pub fn post(host: &str, path: &str, form: &str) -> Answer {
-    request(host, path, Some(form))
+    request(host, path, Some(form), None)
 }
 
-fn request(host: &str, path: &str, form: Option<&str>) -> Answer {
+fn request(host: &str, path: &str, form: Option<&str>, key: Option<&str>) -> Answer {
     unsafe {
         let session = Handle::new(WinHttpOpen(
             w!("Svitlo"),
@@ -65,7 +70,13 @@ fn request(host: &str, path: &str, form: Option<&str>) -> Answer {
             WINHTTP_FLAG_SECURE,
         ))?;
         let kind = if form.is_some() { "\r\nContent-Type: application/x-www-form-urlencoded" } else { "" };
-        let headers: Vec<u16> = format!("Accept: */*{kind}").encode_utf16().collect();
+        let mut headers = format!("Accept: */*{kind}");
+        if let Some(key) = key {
+            let no_redirect = WINHTTP_DISABLE_REDIRECTS.to_ne_bytes();
+            WinHttpSetOption(Some(req.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&no_redirect))?;
+            headers += &format!("\r\nAuthorization: Bearer {key}");
+        }
+        let headers: Vec<u16> = headers.encode_utf16().collect();
         let form = form.unwrap_or("");
         let (data, len) = ((!form.is_empty()).then_some(form.as_ptr().cast()), form.len() as u32);
         WinHttpSendRequest(req.0, Some(&headers), data, len, len, 0)?;

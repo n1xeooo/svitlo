@@ -41,6 +41,6 @@ cargo test
 cargo build --release
 ```
 
-You need Rust and `windres` (MinGW) or the Windows SDK.
+You need Rust and `windres` (MinGW) or the Windows SDK. The key of the reserve source is taken from the `SVITLO_API_KEY` variable at build time; the app works without it too.
 
 To release: change `version` in `Cargo.toml`, commit, tag `v<version>` and push both. GitHub Actions builds and publishes the app.
