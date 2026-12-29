@@ -77,7 +77,11 @@ struct App {
     menu_open: bool,
     popup_open: bool,
     popup_bitmap: Option<(Bitmap, POINT)>,
-    popup_minute: i64,
+    /// The moment everything on screen is drawn for, so that the widget and
+    /// the popup never show different times.
+    now: i64,
+    /// The minute and the countdown the popup shows.
+    popup_drawn: Option<(i64, String)>,
     fade: u32,
     settings: HWND,
     settings_focus: Option<usize>,
@@ -276,7 +280,8 @@ pub fn run(after_update: bool) {
                 menu_open: false,
                 popup_open: false,
                 popup_bitmap: None,
-                popup_minute: 0,
+                now: time::utc_now(),
+                popup_drawn: None,
                 fade: 0,
                 settings: HWND::default(),
                 settings_focus: None,
@@ -300,7 +305,7 @@ pub fn run(after_update: bool) {
             }
             a.tick();
         });
-        SetTimer(Some(main), TICK, 1000, None);
+        next_second(main);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
@@ -313,12 +318,26 @@ pub fn run(after_update: bool) {
     }
 }
 
+/// Ticks right after the clock's second changes. A plain one-second timer drifts
+/// and skips a second now and then.
+fn next_second(main: HWND) {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_millis());
+    unsafe {
+        SetTimer(Some(main), TICK, 1010 - ms, None);
+    }
+}
+
 unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
             WM_TIMER => {
                 with_app(|a| match wp.0 {
-                    TICK => a.tick(),
+                    TICK => {
+                        a.tick();
+                        next_second(hwnd);
+                    }
                     HOVER => {
                         let _ = KillTimer(Some(hwnd), HOVER);
                         a.show_popup();
@@ -561,7 +580,7 @@ impl App {
             target: &self.config.target,
             schedule: self.schedule.as_ref(),
             error: self.error,
-            utc: time::utc_now(),
+            utc: self.now,
         }
     }
 
@@ -624,16 +643,23 @@ impl App {
             }
             self.region = Some(region);
         }
-        self.popup_minute = 0;
+        self.popup_drawn = None;
         self.tick();
     }
 
+    /// What the popup has to be redrawn for: the marker moves every minute, the
+    /// countdown changes with the widget, in the last minute every second.
+    fn popup_state(&self) -> Option<(i64, String)> {
+        Some((self.now.div_euclid(60), self.view().widget_text()))
+    }
+
     fn tick(&mut self) {
+        self.now = time::utc_now();
         if self.schedule.is_some() && self.view().status() == Status::Unknown && self.last_ask.elapsed().as_secs() as i64 > MIN_GAP {
             self.refresh(); // a new day began
         }
         if let Some(s) = self.schedule.as_ref().filter(|_| self.answered)
-            && let Some(e) = notify::upcoming(&self.config.notifications, s, time::utc_now(), &mut self.told)
+            && let Some(e) = notify::upcoming(&self.config.notifications, s, self.now, &mut self.told)
         {
             self.notify(e);
         }
@@ -661,7 +687,7 @@ impl App {
             return;
         }
         self.place_widget();
-        if self.popup_open && self.popup_minute != time::utc_now() / 60 {
+        if self.popup_open && self.popup_drawn != self.popup_state() {
             self.draw_popup();
         }
         self.rest();
@@ -988,6 +1014,8 @@ impl App {
                 SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
             );
         }
+        self.now = time::utc_now();
+        self.place_widget();
         self.popup_open = true;
         self.fade = if animate.as_bool() { 1 } else { FADE_STEPS };
         self.draw_popup();
@@ -1025,7 +1053,7 @@ impl App {
         let x = x.min(screen.right - gap - b.width).max(screen.left + gap);
         let above = bar.top > screen.top;
         let y = if above { bar.top - gap - b.height } else { bar.bottom + gap };
-        self.popup_minute = time::utc_now() / 60;
+        self.popup_drawn = self.popup_state();
         self.popup_bitmap = Some((b, POINT { x, y }));
         self.show_frame();
     }
